@@ -15,7 +15,7 @@ import {
   arrayUnion, arrayRemove, serverTimestamp
 } from './lib/firebase/firebase-firestore.js';
 
-const COLS = ['gastos', 'pagos', 'tareas'];
+const COLS = ['gastos', 'pagos', 'tareas', 'ingresos'];
 const cfg = window.FIREBASE_CONFIG;
 const app = initializeApp(cfg);
 const auth = getAuth(app);

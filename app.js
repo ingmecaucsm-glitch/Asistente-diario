@@ -5,7 +5,7 @@
    ========================================================= */
 
 const STORAGE_KEY = 'misecretaria.datos.v1';
-const APP_VERSION = '3.2.0';
+const APP_VERSION = '3.3.0';
 
 const CATEGORIAS_BASE = ['Alimentos', 'Restaurante', 'Servicios', 'Tarjetas', 'Transporte', 'Salud', 'Educación', 'Hogar', 'Ropa', 'Pago automático', 'Otros'];
 const CATEGORIAS_V1 = ['Mercado y comida', 'Servicios', 'Tarjetas', 'Transporte', 'Salud', 'Educación', 'Hogar', 'Ocio', 'Ropa', 'Otros'];
@@ -15,6 +15,8 @@ const TIPOS_PAGO = ['Tarjeta', 'Servicio', 'Suscripción', 'Préstamo', 'Otro'];
 const MARCAS = ['Visa', 'Mastercard', 'American Express', 'Diners', 'Otra'];
 const CATEGORIA_POR_TIPO = { 'Tarjeta': 'Tarjetas', 'Servicio': 'Servicios', 'Préstamo': 'Otros', 'Suscripción': 'Pago automático', 'Otro': 'Otros' };
 const esSus = p => p.tipo === 'Suscripción';
+const TIPOS_INGRESO = ['Servicio / trabajo', 'Proyecto', 'Asesoría', 'Venta', 'Otro'];
+const RETENCION = 0.08;   // retención de 4ta categoría en recibos por honorarios
 const PRIORIDADES = [['alta', 'Alta'], ['media', 'Media'], ['baja', 'Baja']];
 const ORDEN_PRIO = { alta: 0, media: 1, baja: 2 };
 const REPETIR = [['no', 'No se repite'], ['diaria', 'Cada día'], ['semanal', 'Cada semana'], ['mensual', 'Cada mes']];
@@ -74,7 +76,7 @@ function nuevoDb() {
   return {
     version: 1,
     ajustes: { tc: 3.75, tcFecha: null, categorias: [...CATEGORIAS_BASE], ultimoRespaldo: null },
-    gastos: [], pagos: [], tareas: []
+    gastos: [], pagos: [], tareas: [], ingresos: []
   };
 }
 function normalizar(d) {
@@ -85,7 +87,8 @@ function normalizar(d) {
     ajustes: { ...base.ajustes, ...(d.ajustes || {}) },
     gastos: Array.isArray(d.gastos) ? d.gastos : [],
     pagos: Array.isArray(d.pagos) ? d.pagos : [],
-    tareas: Array.isArray(d.tareas) ? d.tareas : []
+    tareas: Array.isArray(d.tareas) ? d.tareas : [],
+    ingresos: Array.isArray(d.ingresos) ? d.ingresos : []
   };
 }
 function cargar() {
@@ -111,6 +114,7 @@ const estado = {
   tab: 'inicio',
   mesGastos: mesStr(new Date()),
   mesPagos: mesStr(new Date()),
+  mesIngresos: mesStr(new Date()),
   filtroTareas: 'pendientes',
   areaTareas: 'Todas',
   busqueda: ''
@@ -449,6 +453,44 @@ function filaSuscripcion(p) {
     </div>
   </div>`;
 }
+/* ---------- ingresos ----------
+   { id, fecha, monto (lo recibido), moneda, tc?, fuente, tipo, nota, estado: 'cobrado' | 'pendiente', bruto?, retencion? }
+   'pendiente' = trabajo hecho que aún no te pagan (fecha = cuándo esperas cobrarlo, opcional) */
+const esCobrado = i => i.estado !== 'pendiente';
+const ingresosDelMes = ym => db.ingresos.filter(i => esCobrado(i) && i.fecha.startsWith(ym));
+const totalIngresos = ym => suma(ingresosDelMes(ym).map(enSoles));
+const porCobrar = () => db.ingresos.filter(i => !esCobrado(i));
+function promedioIngresos(ym, meses = 6) {
+  let tot = 0, conDatos = 0;
+  for (let k = 1; k <= meses; k++) {
+    const m = sumarMes(ym, -k);
+    const v = totalIngresos(m);
+    tot += v;
+    if (v > 0 || db.ingresos.some(i => i.fecha < m)) conDatos++;
+  }
+  return conDatos ? tot / conDatos : 0;
+}
+function filaIngreso(i) {
+  const hoy = hoyStr();
+  const pend = !esCobrado(i);
+  const partes = [esc(i.tipo || 'Ingreso')];
+  if (pend) partes.push(i.fecha ? `<span class="${i.fecha < hoy ? 'txt-danger' : ''}">esperado ${fechaRelativa(i.fecha).toLowerCase()}</span>` : 'sin fecha');
+  else partes.push(fechaRelativa(i.fecha));
+  if (i.retencion) partes.push(`retención ${soles(aSoles(i.retencion, i.moneda, i.tc))}`);
+  return `<div class="fila">
+    <button class="fila-main" data-action="editar-ingreso" data-id="${i.id}">
+      <span class="fila-titulo">${esc(i.fuente || 'Ingreso')}</span>
+      <span class="fila-sub">${partes.join(' · ')}</span>
+    </button>
+    <div class="fila-der">
+      <span class="monto ${pend ? '' : 'txt-ok'}">+ ${fmt(i.monto, i.moneda)}</span>
+      ${i.moneda === 'USD' ? `<span class="fila-sub">≈ ${soles(enSoles(i))}</span>` : ''}
+      ${pend && i.fecha && i.fecha < hoy ? '<span class="badge danger">Atrasado</span>' : ''}
+    </div>
+    ${pend ? `<button class="btn-sm primary" data-action="cobrar-ingreso" data-id="${i.id}">Cobrado</button>` : ''}
+  </div>`;
+}
+
 function filaTarea(t) {
   const hoy = hoyStr();
   const atrasada = !t.hecha && t.fecha && t.fecha < hoy;
@@ -497,6 +539,8 @@ function vistaInicio() {
   const frases = [];
   const urgentesPago = proximos.filter(e => e.dias <= 3).length;
   if (urgentesPago) frases.push(`${urgentesPago} ${urgentesPago === 1 ? 'pago por vencer' : 'pagos por vencer'} en los próximos 3 días`);
+  const cobrosAtrasados = db.ingresos.filter(i => !esCobrado(i) && i.fecha && i.fecha < hoy).length;
+  if (cobrosAtrasados) frases.push(`${cobrosAtrasados} ${cobrosAtrasados === 1 ? 'cobro atrasado' : 'cobros atrasados'}`);
   if (paraHoy.length) frases.push(`${paraHoy.length} ${paraHoy.length === 1 ? 'pendiente' : 'pendientes'} para hoy o atrasados`);
   let frase = frases.length ? 'Tienes ' + frases.join(' y ') + '.' : 'Todo en orden por ahora.';
   const faltaMin = tarjetasActivas().map(cuenta).filter(c => c.minimo && c.minimo.falta > 0 && c.minimo.dias <= 5);
@@ -531,6 +575,17 @@ function vistaInicio() {
     <p class="muted">Gastado en ${MESES[new Date().getMonth()]}</p>
     <p class="cifra">${soles(total)}</p>
     <p class="muted small">≈ ${dolares(total / db.ajustes.tc)} · ${nG} ${nG === 1 ? 'registro' : 'registros'} · mes anterior ${soles(prev)}</p>
+  </section>`;
+
+  const ymHoy = hoy.slice(0, 7);
+  const ingMes = totalIngresos(ymHoy);
+  const balMes = ingMes - total;
+  const pendCobro = porCobrar();
+  html += `<section class="card resumen dos" data-action="tab" data-tab="ingresos" role="button" tabindex="0">
+    <div><p class="muted">Ingresos de ${MESES[new Date().getMonth()]}</p><p class="cifra sm txt-ok">${soles(ingMes)}</p>
+      ${pendCobro.length ? `<p class="muted small">Por cobrar: ${soles(suma(pendCobro.map(enSoles)))}</p>` : db.ingresos.length ? '' : '<p class="muted small">Toca para registrar tus ingresos</p>'}</div>
+    <div><p class="muted">Balance del mes</p><p class="cifra sm ${balMes < 0 ? 'txt-danger' : ''}">${balMes < 0 ? '− ' : ''}${soles(Math.abs(balMes))}</p>
+      <p class="muted small">ingresos − gastos</p></div>
   </section>`;
 
   html += `<section class="card">
@@ -641,6 +696,49 @@ function vistaPagos() {
   </details>` : ''}`;
 }
 
+function vistaIngresos() {
+  const ym = estado.mesIngresos;
+  const lista = ingresosDelMes(ym).sort((a, b) => b.fecha.localeCompare(a.fecha) || (b.creado || '').localeCompare(a.creado || ''));
+  const ing = suma(lista.map(enSoles));
+  const gas = totalMes(ym);
+  const bal = ing - gas;
+  const pend = porCobrar().sort((a, b) => (a.fecha || '9999').localeCompare(b.fecha || '9999'));
+  const totPend = suma(pend.map(enSoles));
+  const prom = promedioIngresos(ym);
+  const anio = ym.slice(0, 4);
+  const ret = suma(db.ingresos.filter(i => esCobrado(i) && i.retencion && i.fecha.startsWith(anio)).map(i => aSoles(i.retencion, i.moneda, i.tc)));
+  const porFuente = {};
+  lista.forEach(i => { const k = i.fuente || 'Sin nombre'; porFuente[k] = (porFuente[k] || 0) + enSoles(i); });
+  const fuentes = Object.entries(porFuente).sort((a, b) => b[1] - a[1]);
+  const max = fuentes.length ? fuentes[0][1] : 1;
+  const mes = MESES[Number(ym.slice(5)) - 1];
+  return `${selectorMes(ym, 'mes-ingresos')}
+  <section class="card resumen">
+    <p class="muted">Ingresos cobrados en ${mes}</p>
+    <p class="cifra txt-ok">${soles(ing)}</p>
+    <div class="balance">
+      <div><span class="muted small">Gastos</span><strong>${soles(gas)}</strong></div>
+      <div><span class="muted small">Balance</span><strong class="${bal < 0 ? 'txt-danger' : 'txt-ok'}">${bal < 0 ? '− ' : ''}${soles(Math.abs(bal))}</strong></div>
+      <div><span class="muted small">Promedio 6 meses</span><strong>${prom ? soles(prom) : '—'}</strong></div>
+    </div>
+    ${ret > 0 ? `<p class="muted small">Retenciones del 8% en ${anio}: ${soles(ret)} (puedes pedir su devolución a SUNAT si corresponde).</p>` : ''}
+    ${fuentes.length > 1 ? `<div class="barras">${fuentes.map(([f, v]) => `
+      <div class="barra">
+        <div class="barra-txt"><span>${esc(f)}</span><span>${soles(v)} <span class="muted">· ${Math.round(v / ing * 100)}%</span></span></div>
+        <div class="barra-pista"><div class="barra-relleno ingreso" style="width:${Math.max(2, v / max * 100)}%"></div></div>
+      </div>`).join('')}</div>` : ''}
+  </section>
+  ${pend.length ? `<section class="card">
+    <div class="card-head"><h3>Por cobrar</h3><span class="monto">${soles(totPend)}</span></div>
+    ${pend.map(filaIngreso).join('')}
+  </section>` : ''}
+  <section class="card">
+    <div class="card-head"><h3>Cobrado en ${mes}</h3></div>
+    ${lista.length ? lista.map(filaIngreso).join('')
+      : vacio('Aún no hay ingresos este mes.', `<button class="btn-sm primary" data-action="nuevo-ingreso">Registrar ingreso</button>`)}
+  </section>`;
+}
+
 function vistaTareas() {
   const hechas = estado.filtroTareas === 'hechas';
   let lista = db.tareas.filter(t => !!t.hecha === hechas);
@@ -714,6 +812,7 @@ const VISTAS = {
   gastos: ['Gastos', vistaGastos],
   pagos: ['Cuentas por pagar', vistaPagos],
   tareas: ['Pendientes', vistaTareas],
+  ingresos: ['Ingresos', vistaIngresos],
   ajustes: ['Ajustes', vistaAjustes]
 };
 
@@ -730,12 +829,46 @@ function render() {
 }
 
 /* ---------- formularios ---------- */
+function formIngreso(i, pre = {}) {
+  const nuevo = !i;
+  const ultimo = [...db.ingresos].sort((a, b) => (b.creado || '').localeCompare(a.creado || ''))[0];
+  i = { ...(i || { monto: '', moneda: 'PEN', fuente: '', tipo: ultimo ? ultimo.tipo : TIPOS_INGRESO[0], fecha: hoyStr(), estado: 'cobrado', nota: '' }), ...pre };
+  const fuentes = [...new Set(db.ingresos.map(x => x.fuente).filter(Boolean))].slice(-40);
+  const montoMostrar = i.bruto || i.monto || '';
+  return `<h2>${nuevo ? 'Nuevo ingreso' : 'Editar ingreso'}</h2>
+  <form id="fIngreso" class="form" data-id="${nuevo ? '' : i.id}" autocomplete="off">
+    ${segmento('estado', [['cobrado', 'Ya lo cobré'], ['pendiente', 'Por cobrar']], i.estado === 'pendiente' ? 'pendiente' : 'cobrado')}
+    <div class="monto-box">
+      ${segmento('moneda', [['PEN', 'S/'], ['USD', 'US$']], i.moneda || 'PEN')}
+      <input class="monto-input" name="monto" inputmode="decimal" placeholder="0.00" value="${montoMostrar}" required aria-label="Monto" data-autofocus>
+    </div>
+    <p class="muted small" id="equiv">&nbsp;</p>
+    <label class="lbl">Cliente o trabajo
+      <input name="fuente" value="${esc(i.fuente || '')}" list="sugFuentes" required placeholder="Ej. Diseño de estructura – Sr. Pérez">
+    </label>
+    <datalist id="sugFuentes">${fuentes.map(f => `<option value="${esc(f)}">`).join('')}</datalist>
+    <span class="lbl">Tipo</span>
+    ${chipsRadio('tipo', TIPOS_INGRESO.map(t => [t, t]), i.tipo || TIPOS_INGRESO[0])}
+    <label class="lbl"><span class="solo-cobrado-txt">Fecha en que lo cobraste</span><span class="solo-pendiente-txt">¿Cuándo esperas cobrarlo? (opcional)</span>
+      <input type="date" name="fecha" value="${i.fecha || ''}"></label>
+    <label class="check-lbl"><input type="checkbox" name="retencion" ${i.retencion ? 'checked' : ''}> Recibo por honorarios con retención del 8%</label>
+    <p class="muted small">Si lo marcas, escribe arriba el monto <strong>bruto</strong> del recibo: guardo lo que realmente recibes (92%) y la retención aparte.</p>
+    <label class="lbl">Nota (opcional)<input name="nota" value="${esc(i.nota || '')}" placeholder="Ej. adelanto del 50%"></label>
+    <div class="acciones">
+      ${nuevo ? '' : `<button type="button" class="btn danger-ghost" data-action="eliminar-ingreso" data-id="${i.id}">Eliminar</button>`}
+      <span class="spacer"></span>
+      <button type="submit" class="btn primary">Guardar</button>
+    </div>
+  </form>`;
+}
+
 function formMenu() {
   return `<h2>¿Qué quieres anotar?</h2>
   <div class="menu-grande">
     <button data-action="nuevo-gasto"><strong>Gasto</strong><span>Compras, mercado, pasajes…</span></button>
     <button data-action="nuevo-tarea"><strong>Pendiente</strong><span>Trabajo, tarea del hogar, encargo…</span></button>
-    <button data-action="nuevo-pago"><strong>Pago fijo</strong><span>Tarjeta, luz, agua, internet…</span></button>
+    <button data-action="nuevo-pago"><strong>Cuenta o suscripción</strong><span>Tarjeta, luz, agua, internet, YT Music…</span></button>
+    <button data-action="nuevo-ingreso"><strong>Ingreso</strong><span>Un pago que recibiste o que te deben</span></button>
   </div>`;
 }
 
@@ -982,6 +1115,34 @@ function guardarGasto(f, fd, submitter) {
   toast(`Gasto de ${fmt(monto, fd.moneda)} guardado${tarj ? ' · sumado a ' + tarj.nombre : ''}`);
   if (submitter && submitter.name === 'otro') abrirSheet(formGasto(null, { fecha: datos.fecha, categoria: datos.categoria, moneda: datos.moneda, medio: datos.medio, tarjetaId: datos.tarjetaId }));
   else cerrarSheet();
+  render();
+}
+
+function guardarIngreso(f, fd) {
+  let monto = parseMonto(fd.monto);
+  if (!(monto > 0)) { toast('Escribe un monto válido'); return; }
+  const estadoI = fd.estado === 'pendiente' ? 'pendiente' : 'cobrado';
+  const fuente = (fd.fuente || '').trim();
+  if (!fuente) { toast('Escribe el cliente o trabajo'); return; }
+  const ahora = new Date().toISOString();
+  const datos = {
+    estado: estadoI, moneda: fd.moneda || 'PEN', fuente, tipo: fd.tipo || TIPOS_INGRESO[0],
+    fecha: fd.fecha || (estadoI === 'cobrado' ? hoyStr() : ''), nota: (fd.nota || '').trim(), actualizado: ahora
+  };
+  if (fd.retencion === 'on') { datos.bruto = monto; datos.retencion = r2(monto * RETENCION); monto = r2(monto - datos.retencion); }
+  datos.monto = monto;
+  datos.tc = datos.moneda === 'USD' ? db.ajustes.tc : undefined;
+  const id = f.dataset.id;
+  if (id) {
+    const i = db.ingresos.find(x => x.id === id);
+    if (i.moneda === 'USD' && datos.moneda === 'USD' && i.tc && esCobrado(i)) datos.tc = i.tc;
+    Object.assign(i, datos);
+    if (fd.retencion !== 'on') { delete i.bruto; delete i.retencion; }
+    limpiarIndef(i);
+  } else db.ingresos.push(limpiarIndef({ id: uid(), ...datos, creado: ahora }));
+  guardar();
+  toast(estadoI === 'cobrado' ? `Ingreso de ${fmt(monto, datos.moneda)} guardado` : `Anotado por cobrar: ${fmt(monto, datos.moneda)}`);
+  cerrarSheet();
   render();
 }
 
@@ -1287,6 +1448,8 @@ function limpiarFrase(s) {
   return r ? r.charAt(0).toUpperCase() + r.slice(1) : '';
 }
 
+const RE_INGRESO = /\b(me pagaron|me pago|me han pagado|cobre|he cobrado|recibi|me depositaron|me transfirieron|me yapearon|me abonaron|ingreso|me deben|por cobrar|me van a pagar|me pagaran|debe pagarme|tengo que cobrar|cobrar)\b/;
+const RE_POR_COBRAR = /\b(me deben|por cobrar|me van a pagar|me pagaran|debe pagarme|tengo que cobrar|cobrar)\b/;
 const RE_TAREA = /\b(recuerdame|recordarme|recordar|recuerda|acuerdame|tengo que|tenemos que|hay que|debo|debemos|pendiente|tarea|no olvidar|no olvides|no me olvide|agendar|agenda|anota que|apunta que)\b/;
 const RE_CARGO = /\b(recibo|llego|vino|sumar|suma|sumale|agrega|agregale|agregar|cargo|debo|deuda)\b/;
 const RE_PAGO_VERBO = /\b(pague|he pagado|ya pague|pagado|cancele|pago de|pagar|abone)\b/;
@@ -1330,7 +1493,8 @@ function interpretar(texto, forzar) {
   const medio = RE_TAREA.test(n0) ? {} : medioEnTexto(t);
   const pago = medio.tarjetaId ? null : buscarPagoFijo(t.n);
   if (!tipo) {
-    if (medio.tarjetaId) tipo = 'gasto';
+    if (RE_INGRESO.test(n0) && !medio.tarjetaId) tipo = 'ingreso';
+    else if (medio.tarjetaId) tipo = 'gasto';
     else if (RE_TAREA.test(n0)) tipo = 'tarea';
     else if (pago && RE_CARGO.test(n0) && !/\b(pague|he pagado|ya pague|cancele|abone)\b/.test(n0)) tipo = 'cargo';
     else if (pago && (RE_PAGO_VERBO.test(n0) || extraerMonto(crearTexto(texto)))) tipo = 'pagar';
@@ -1339,6 +1503,15 @@ function interpretar(texto, forzar) {
     else tipo = 'tarea';
   }
   if ((tipo === 'pagar' || tipo === 'cargo') && !pago) tipo = 'gasto';
+
+  if (tipo === 'ingreso') {
+    const pendiente = RE_POR_COBRAR.test(n0);
+    const monto = extraerMonto(t);
+    const fecha = pendiente ? extraerFecha(t, false) : extraerFecha(t, true);
+    while (t.quitar(/\b(?:ya )?(?:me pagaron|me pago|me han pagado|cobre|he cobrado|recibi|me depositaron|me transfirieron|me yapearon|me abonaron|ingreso|me deben|por cobrar|me van a pagar|me pagaran|debe pagarme|tengo que cobrar|cobrar|un|una)\b/)) { /* quitar */ }
+    return { tipo, datos: { monto: monto ? monto.val : '', moneda: monto && monto.moneda === 'USD' ? 'USD' : 'PEN', fecha: fecha || (pendiente ? '' : hoyStr()),
+      estado: pendiente ? 'pendiente' : 'cobrado', fuente: limpiarFrase(t.o).slice(0, 80) } };
+  }
 
   if (tipo === 'gasto' || tipo === 'pagar' || tipo === 'cargo') {
     const monto = extraerMonto(t);
@@ -1379,7 +1552,7 @@ function interpretar(texto, forzar) {
 }
 
 function ecoVoz(texto, tipo) {
-  const otros = [['gasto', 'Gasto'], ['tarea', 'Pendiente']].filter(([v]) => v !== tipo);
+  const otros = [['gasto', 'Gasto'], ['ingreso', 'Ingreso'], ['tarea', 'Pendiente']].filter(([v]) => v !== tipo);
   return `<div class="voz-eco">
     <span>🎤 “${esc(texto)}”</span>
     <span class="small">¿Era otra cosa? ${otros.map(([v, l]) => `<button type="button" class="link" data-action="voz-como" data-tipo="${v}">${l}</button>`).join(' · ')}</span>
@@ -1396,6 +1569,8 @@ function procesarVoz(texto, forzar) {
     abrirSheet(ecoVoz(texto, 'pagar') + formPagar(r.pago, r.datos));
   } else if (r.tipo === 'cargo') {
     abrirSheet(ecoVoz(texto, 'cargo') + formCargo(r.pago, r.datos));
+  } else if (r.tipo === 'ingreso') {
+    abrirSheet(ecoVoz(texto, 'ingreso') + formIngreso(null, r.datos));
   } else if (r.tipo === 'gasto') {
     abrirSheet(ecoVoz(texto, 'gasto') + formGasto(null, r.datos));
   } else {
@@ -1418,7 +1593,7 @@ function formVoz() {
     </button>
     <p class="muted centro" id="vozEstado">${Reconocimiento ? 'Te escucho…' : 'Este navegador no permite dictar. Escribe la frase o usa el micrófono del teclado.'}</p>
     <textarea name="texto" id="vozTexto" rows="2" placeholder="O escríbelo aquí…"></textarea>
-    <p class="small muted">Ejemplos: “Llegó el recibo de luz, 92 soles” · “Pagué la luz” · “Gasté 85 soles en el mercado” · “Compré zapatillas por 200 con la tarjeta iO” · “Ayer compré medicinas por 40 soles” · “Pagué la Visa 450” · “Recuérdame arreglar la ducha el sábado” · “Tengo que enviar el informe mañana, es urgente”</p>
+    <p class="small muted">Ejemplos: “Me pagaron 1500 soles por el diseño de la estructura” · “Me deben 800 del proyecto de Pérez” · “Llegó el recibo de luz, 92 soles” · “Pagué la luz” · “Gasté 85 soles en el mercado” · “Compré zapatillas por 200 con la tarjeta iO” · “Ayer compré medicinas por 40 soles” · “Pagué la Visa 450” · “Recuérdame arreglar la ducha el sábado” · “Tengo que enviar el informe mañana, es urgente”</p>
     <div class="acciones">
       <span class="spacer"></span>
       <button type="submit" class="btn primary">Continuar</button>
@@ -1527,7 +1702,7 @@ async function descargarExcel(periodo) {
   /* Hoja 1: Resumen */
   const ws = wb.addWorksheet('Resumen', { views: [{ showGridLines: false }] });
   ws.columns = [{ width: 30 }, { width: 18 }, { width: 14 }, { width: 14 }, { width: 18 }];
-  const t = ws.addRow([`Reporte de gastos — ${nombre}`]);
+  const t = ws.addRow([`Reporte de ingresos y gastos — ${nombre}`]);
   t.font = { bold: true, size: 16, color: { argb: VERDE } };
   ws.addRow([`Generado el ${fechaLarga(hoy).toLowerCase()} · Tipo de cambio: US$ 1 = S/ ${tc.toFixed(3)}`]).font = { color: { argb: GRIS } };
   ws.addRow([]);
@@ -1538,12 +1713,18 @@ async function descargarExcel(periodo) {
     r.getCell(2).font = { bold: true };
     if (formato) r.getCell(2).numFmt = formato;
   };
+  const ingresosP = db.ingresos.filter(i => esCobrado(i) && i.fecha.startsWith(periodo)).sort((a, b) => a.fecha.localeCompare(b.fecha));
+  const totalIng = suma(ingresosP.map(enSoles));
+  const retP = suma(ingresosP.filter(i => i.retencion).map(i => aSoles(i.retencion, i.moneda, i.tc)));
+  kv('Total ingresos (cobrados)', totalIng, F_S);
   kv('Total gastado', total, F_S);
-  kv('Equivalente en dólares', total / tc, F_U);
-  kv('Número de registros', gastos.length, F_N);
-  kv('Promedio por día', dias ? total / dias : 0, F_S);
-  kv(`Total ${esAnio ? 'del año' : 'de'} ${nombreAnt}`, totalAnt, F_S);
-  if (totalAnt > 0) kv('Variación frente al período anterior', (total - totalAnt) / totalAnt, '+0.0%;-0.0%;0.0%');
+  kv('Balance (ingresos − gastos)', totalIng - total, F_S);
+  if (retP > 0) kv('Retenciones del 8% (recibos por honorarios)', retP, F_S);
+  kv('Gastos en dólares (equivalente)', total / tc, F_U);
+  kv('Número de gastos', gastos.length, F_N);
+  kv('Gasto promedio por día', dias ? total / dias : 0, F_S);
+  kv(`Gastos ${esAnio ? 'del año' : 'de'} ${nombreAnt}`, totalAnt, F_S);
+  if (totalAnt > 0) kv('Variación de gastos frente al período anterior', (total - totalAnt) / totalAnt, '+0.0%;-0.0%;0.0%');
 
   function tabla(titulo, encabezados, filas, formatos, filaTotal) {
     ws.addRow([]);
@@ -1584,10 +1765,11 @@ async function descargarExcel(periodo) {
     for (let m = 1; m <= 12; m++) {
       const ym = `${periodo}-${pad(m)}`;
       const gm = delPeriodo(ym);
-      filas.push([capital(MESES[m - 1]), suma(gm.map(enSoles)), gm.length]);
+      const gsol = suma(gm.map(enSoles)), isol = totalIngresos(ym);
+      filas.push([capital(MESES[m - 1]), isol, gsol, isol - gsol, gm.length]);
     }
-    tabla('Gastos por mes', ['Mes', 'Total (S/)', 'Registros'], filas, [null, F_S, F_N],
-      (i, f) => ['Total', sumaCol('B', i, f, total), sumaCol('C', i, f, gastos.length)]);
+    tabla('Ingresos y gastos por mes', ['Mes', 'Ingresos (S/)', 'Gastos (S/)', 'Balance (S/)', 'N.º gastos'], filas, [null, F_S, F_S, F_S, F_N],
+      (i, f) => ['Total', sumaCol('B', i, f, totalIng), sumaCol('C', i, f, total), sumaCol('D', i, f, totalIng - total), sumaCol('E', i, f, gastos.length)]);
   }
   const abonos = abonosEn(periodo);
   if (abonos.length) {
@@ -1639,6 +1821,45 @@ async function descargarExcel(periodo) {
     r.eachCell({ includeEmpty: true }, c => { c.border = { top: { style: 'thin', color: { argb: VERDE } } }; });
   }
 
+  const pendC = porCobrar();
+  if (pendC.length) {
+    tabla(`Por cobrar al ${fechaCorta(hoy)}`, ['Cliente o trabajo', 'Monto (S/)', 'Esperado', 'Tipo', ''],
+      pendC.map(i => [i.fuente, enSoles(i), i.fecha ? fechaCorta(i.fecha) : 'sin fecha', i.tipo, '']),
+      [null, F_S, null, null, null], (i, f) => ['Total', sumaCol('B', i, f, suma(pendC.map(enSoles))), '', '', '']);
+  }
+
+  /* Hoja 3: Ingresos */
+  const wi = wb.addWorksheet('Ingresos', { views: [{ state: 'frozen', ySplit: 1 }] });
+  wi.columns = [
+    { header: 'Fecha', key: 'fecha', width: 12, style: { numFmt: 'dd/mm/yyyy' } },
+    { header: 'Cliente o trabajo', key: 'fuente', width: 32 },
+    { header: 'Tipo', key: 'tipo', width: 18 },
+    { header: 'Moneda', key: 'moneda', width: 9 },
+    { header: 'Monto recibido', key: 'monto', width: 16 },
+    { header: 'Monto en S/', key: 'soles', width: 15, style: { numFmt: F_S } },
+    { header: 'Bruto del recibo', key: 'bruto', width: 16 },
+    { header: 'Retención 8%', key: 'ret', width: 14 },
+    { header: 'Nota', key: 'nota', width: 28 }
+  ];
+  wi.getRow(1).eachCell(c => {
+    c.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: VERDE } };
+  });
+  ingresosP.forEach(i => {
+    const [y, m, d] = i.fecha.split('-').map(Number);
+    const r = wi.addRow({ fecha: new Date(Date.UTC(y, m - 1, d)), fuente: i.fuente, tipo: i.tipo, moneda: i.moneda === 'USD' ? 'US$' : 'S/',
+      monto: i.monto, soles: enSoles(i), bruto: i.bruto || null, ret: i.retencion || null, nota: i.nota || '' });
+    const fm = i.moneda === 'USD' ? F_U : F_S;
+    ['monto', 'bruto', 'ret'].forEach(k => { r.getCell(k).numFmt = fm; });
+  });
+  if (ingresosP.length) {
+    const fin = ingresosP.length + 1;
+    wi.autoFilter = { from: 'A1', to: `I${fin}` };
+    const r = wi.addRow({ fuente: 'Total', soles: { formula: `SUBTOTAL(9,F2:F${fin})`, result: totalIng } });
+    r.font = { bold: true };
+    r.getCell('soles').numFmt = F_S;
+  }
+
   const buf = await wb.xlsx.writeBuffer();
   descargarBlob(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
     `Gastos-${periodo}.xlsx`);
@@ -1662,7 +1883,7 @@ function importar(archivo) {
       const j = JSON.parse(lector.result);
       const datos = j.datos || j;
       if (!Array.isArray(datos.gastos) || !Array.isArray(datos.tareas) || !Array.isArray(datos.pagos)) throw new Error('formato');
-      const resumen = `${datos.gastos.length} gastos, ${datos.pagos.length} pagos fijos y ${datos.tareas.length} pendientes`;
+      const resumen = `${datos.gastos.length} gastos, ${(datos.ingresos || []).length} ingresos, ${datos.pagos.length} cuentas y ${datos.tareas.length} pendientes`;
       if (!confirm(`La copia tiene ${resumen}.\n\nEsto REEMPLAZA todos los datos actuales${window.Sync && window.Sync.estado === 'activo' ? ' en todos tus dispositivos sincronizados' : ' de este dispositivo'}. ¿Continuar?`)) return;
       db = normalizar(datos);
       guardar();
@@ -1739,13 +1960,21 @@ document.addEventListener('click', e => {
       estado.tab = el.dataset.tab; estado.busqueda = '';
       render(); window.scrollTo(0, 0); break;
     case 'fab': {
-      const porTab = { inicio: formMenu, gastos: () => formGasto(), pagos: () => formPago(), tareas: () => formTarea() };
+      const porTab = { inicio: formMenu, gastos: () => formGasto(), pagos: () => formPago(), tareas: () => formTarea(), ingresos: () => formIngreso() };
       abrirSheet((porTab[estado.tab] || formMenu)()); break;
     }
     case 'cerrar': cerrarSheet(); break;
     case 'nuevo-gasto': abrirSheet(formGasto()); break;
     case 'nuevo-tarea': abrirSheet(formTarea()); break;
     case 'nuevo-pago': abrirSheet(formPago()); break;
+    case 'nuevo-ingreso': abrirSheet(formIngreso()); break;
+    case 'editar-ingreso': abrirSheet(formIngreso(db.ingresos.find(x => x.id === id))); break;
+    case 'cobrar-ingreso': abrirSheet(formIngreso(db.ingresos.find(x => x.id === id), { estado: 'cobrado', fecha: hoyStr() })); break;
+    case 'eliminar-ingreso':
+      if (!confirm('¿Eliminar este ingreso?')) return;
+      db.ingresos = db.ingresos.filter(x => x.id !== id);
+      guardar(); cerrarSheet(); toast('Ingreso eliminado'); render(); break;
+    case 'mes-ingresos': estado.mesIngresos = sumarMes(estado.mesIngresos, Number(el.dataset.delta)); render(); break;
     case 'editar-gasto': abrirSheet(formGasto(db.gastos.find(g => g.id === id))); break;
     case 'editar-tarea': abrirSheet(formTarea(db.tareas.find(t => t.id === id))); break;
     case 'editar-pago': abrirSheet(formPago(db.pagos.find(p => p.id === id))); break;
@@ -1876,6 +2105,7 @@ document.addEventListener('submit', e => {
     case 'fPago': guardarPagoFijo(f, fd); break;
     case 'fPagar': registrarPago(f, fd); break;
     case 'fCargo': guardarCargo(f, fd); break;
+    case 'fIngreso': guardarIngreso(f, fd); break;
     case 'fVoz': procesarVoz(fd.texto); break;
     case 'fCompartir': if (window.Sync) window.Sync.compartir(fd.email).then(() => f.reset()); break;
     case 'fRapida': {

@@ -172,6 +172,14 @@ form:has(input[name=tipo][value="Suscripción"]:checked) .no-sus,
 form:has(input[name=tipo][value="Suscripción"]:checked) .no-sus-txt { display: none !important; }
 div.solo-sus { flex-direction: column; }
 .danger-txt { color: var(--danger); }
+.balance { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0 4px; }
+.balance div { display: flex; flex-direction: column; gap: 2px; }
+.balance strong { font-variant-numeric: tabular-nums; }
+.barra-relleno.ingreso { background: var(--ok); }
+.solo-pendiente-txt { display: none; }
+form:has(input[name=estado][value=pendiente]:checked) .solo-pendiente-txt { display: inline; }
+form:has(input[name=estado][value=pendiente]:checked) .solo-cobrado-txt { display: none; }
+#fIngreso > .seg:first-child { align-self: flex-start; }
 .lista-cuentas { display: flex; flex-direction: column; gap: 10px; }
 .cuenta { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; box-shadow: var(--shadow); }
 .card .cuenta { border: 0; box-shadow: none; padding: 10px 0; border-radius: 0; border-bottom: 1px solid var(--border); }
@@ -243,7 +251,7 @@ div.solo-sus { flex-direction: column; }
 /* ---------- navegación inferior ---------- */
 .tabs {
   position: fixed; bottom: 0; left: 0; right: 0; z-index: 15;
-  display: grid; grid-template-columns: repeat(4, 1fr);
+  display: grid; grid-template-columns: repeat(5, 1fr);
   max-width: 640px; margin: 0 auto;
   background: var(--surface); border-top: 1px solid var(--border);
   padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
@@ -253,7 +261,7 @@ div.solo-sus { flex-direction: column; }
   display: flex; flex-direction: column; align-items: center; gap: 2px;
   font-size: .72rem; padding: 4px 0; font-weight: 600;
 }
-.tabs svg { width: 24px; height: 24px; padding: 2px 14px; box-sizing: content-box; border-radius: 99px; }
+.tabs svg { width: 24px; height: 24px; padding: 2px 12px; box-sizing: content-box; border-radius: 99px; }
 .tabs button.activo { color: var(--accent); }
 .tabs button.activo svg { background: var(--accent-soft); }
 
