@@ -1,7 +1,7 @@
 // Service worker: permite abrir la app sin internet.
 // Estrategia "red primero": si hay internet carga siempre la versión más nueva;
 // si no hay, usa la copia guardada.
-const CACHE = 'asistentehogar-v11';
+const CACHE = 'asistentehogar-v12';
 const ARCHIVOS = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'lib/exceljs.min.js',
   'firebase-config.js', 'sync.js', 'lib/firebase/firebase-app.js', 'lib/firebase/firebase-auth.js', 'lib/firebase/firebase-firestore.js'];
@@ -23,4 +23,14 @@ self.addEventListener('fetch', e => {
       return res;
     }).catch(() => caches.match(req, { ignoreSearch: true }).then(r => r || caches.match('index.html')))
   );
+});
+
+// Al tocar una notificación: abrir (o enfocar) la app y mostrar el aviso
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  const url = new URL((e.notification.data && e.notification.data.url) || './', self.registration.scope).href;
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(lista => {
+    for (const c of lista) if ('focus' in c) { c.navigate(url); return c.focus(); }
+    return self.clients.openWindow(url);
+  }));
 });

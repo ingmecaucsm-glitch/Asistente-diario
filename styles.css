@@ -180,6 +180,12 @@ div.solo-sus { flex-direction: column; }
 form:has(input[name=estado][value=pendiente]:checked) .solo-pendiente-txt { display: inline; }
 form:has(input[name=estado][value=pendiente]:checked) .solo-cobrado-txt { display: none; }
 #fIngreso > .seg:first-child { align-self: flex-start; }
+.alarma { text-align: center; display: flex; flex-direction: column; gap: 8px; align-items: center; padding: 8px 0; }
+.alarma h2 { padding: 0 !important; margin: 0 !important; font-size: 1.5rem; }
+.alarma-icono { font-size: 3.2rem; animation: timbre 0.5s ease-in-out infinite alternate; }
+@keyframes timbre { from { transform: rotate(-12deg); } to { transform: rotate(12deg); } }
+.acciones.columna { flex-direction: column; align-items: stretch; width: 100%; }
+.centro-btn { text-align: center; text-decoration: none; color: var(--text); }
 .lista-cuentas { display: flex; flex-direction: column; gap: 10px; }
 .cuenta { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; box-shadow: var(--shadow); }
 .card .cuenta { border: 0; box-shadow: none; padding: 10px 0; border-radius: 0; border-bottom: 1px solid var(--border); }
@@ -358,5 +364,5 @@ details summary { cursor: pointer; font-weight: 600; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .sheet, .sheet-fondo, .voz-mic.escuchando { animation: none; }
+  .sheet, .sheet-fondo, .voz-mic.escuchando, .alarma-icono { animation: none; }
 }

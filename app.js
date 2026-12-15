@@ -5,7 +5,7 @@
    ========================================================= */
 
 const STORAGE_KEY = 'misecretaria.datos.v1';
-const APP_VERSION = '3.3.0';
+const APP_VERSION = '3.4.0';
 
 const CATEGORIAS_BASE = ['Alimentos', 'Restaurante', 'Servicios', 'Tarjetas', 'Transporte', 'Salud', 'Educación', 'Hogar', 'Ropa', 'Pago automático', 'Otros'];
 const CATEGORIAS_V1 = ['Mercado y comida', 'Servicios', 'Tarjetas', 'Transporte', 'Salud', 'Educación', 'Hogar', 'Ocio', 'Ropa', 'Otros'];
@@ -19,6 +19,7 @@ const TIPOS_INGRESO = ['Servicio / trabajo', 'Proyecto', 'Asesoría', 'Venta', '
 const RETENCION = 0.08;   // retención de 4ta categoría en recibos por honorarios
 const PRIORIDADES = [['alta', 'Alta'], ['media', 'Media'], ['baja', 'Baja']];
 const ORDEN_PRIO = { alta: 0, media: 1, baja: 2 };
+const AVISOS = [['0', 'No avisar'], ['10', '10 minutos antes'], ['30', '30 minutos antes'], ['60', '1 hora antes'], ['120', '2 horas antes'], ['1440', '1 día antes']];
 const REPETIR = [['no', 'No se repite'], ['diaria', 'Cada día'], ['semanal', 'Cada semana'], ['mensual', 'Cada mes']];
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 const DIAS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
@@ -348,6 +349,7 @@ function limpiarIndef(o) { Object.keys(o).forEach(k => { if (o[k] === undefined)
 function tareasOrdenadas(lista) {
   return [...lista].sort((a, b) =>
     (a.fecha || '9999').localeCompare(b.fecha || '9999') ||
+    (a.hora || '99').localeCompare(b.hora || '99') ||
     ORDEN_PRIO[a.prioridad || 'media'] - ORDEN_PRIO[b.prioridad || 'media'] ||
     (a.creado || '').localeCompare(b.creado || ''));
 }
@@ -495,7 +497,8 @@ function filaTarea(t) {
   const hoy = hoyStr();
   const atrasada = !t.hecha && t.fecha && t.fecha < hoy;
   const partes = [esc(t.area)];
-  if (t.fecha) partes.push(`<span class="${atrasada ? 'txt-danger' : ''}">${fechaRelativa(t.fecha)}</span>`);
+  if (t.fecha) partes.push(`<span class="${atrasada ? 'txt-danger' : ''}">${fechaRelativa(t.fecha)}${t.hora ? ' ' + t.hora : ''}</span>`);
+  if (!t.hecha && t.hora && Number(t.aviso) > 0) partes.push('🔔');
   if (t.repetir && t.repetir !== 'no') partes.push('↻ ' + REPETIR.find(r => r[0] === t.repetir)[1].toLowerCase());
   if (t.hecha && t.hechaEn) partes.push('hecha ' + fechaRelativa(t.hechaEn).toLowerCase());
   return `<div class="fila tarea ${t.hecha ? 'hecha' : ''}">
@@ -799,6 +802,8 @@ function vistaAjustes() {
     </div>
   </section>
 
+  <section class="card form">${htmlAvisosAjustes()}</section>
+
   <section class="card form">
     <h3>Zona de cuidado</h3>
     <p class="muted small">Borra todos los datos de este dispositivo. Descarga una copia antes.</p>
@@ -923,7 +928,13 @@ function formTarea(t, pre = {}) {
       <button type="button" class="chip-btn" data-action="fecha-rapida" data-v="7">En una semana</button>
       <button type="button" class="chip-btn" data-action="fecha-rapida" data-v="">Sin fecha</button>
     </div>
-    <input type="date" name="fecha" value="${t.fecha || ''}" aria-label="Fecha">
+    <div class="fila-form">
+      <label class="lbl">Fecha<input type="date" name="fecha" value="${t.fecha || ''}"></label>
+      <label class="lbl">Hora (opcional)<input type="time" name="hora" value="${t.hora || ''}"></label>
+    </div>
+    <label class="lbl">Avisarme<select name="aviso">${opciones(AVISOS, String(t.aviso ?? (t.hora ? 60 : 60)))}</select></label>
+    <p class="muted small">El aviso necesita fecha y hora. ${'Notification' in window && Notification.permission === 'granted' ? '' : 'Activa las notificaciones en <strong>Ajustes → Avisos y alarmas</strong>.'}</p>
+    ${!nuevo && t.fecha && t.hora ? `<a class="btn ghost centro-btn" href="${enlaceCalendar(t)}" target="_blank" rel="noopener">📅 Agregar a Google Calendar (alarma segura)</a>` : ''}
     <span class="lbl">Prioridad</span>
     ${segmento('prioridad', PRIORIDADES, t.prioridad || 'media')}
     <label class="lbl">Repetir<select name="repetir">${opciones(REPETIR, t.repetir || 'no')}</select></label>
@@ -1150,13 +1161,15 @@ function guardarTarea(f, fd) {
   const titulo = (fd.titulo || '').trim();
   if (!titulo) return;
   const ahora = new Date().toISOString();
-  const datos = { titulo, area: fd.area || 'Hogar', fecha: fd.fecha || '', prioridad: fd.prioridad || 'media', repetir: fd.repetir || 'no', nota: (fd.nota || '').trim(), actualizado: ahora };
+  const datos = { titulo, area: fd.area || 'Hogar', fecha: fd.fecha || '', hora: fd.hora || '', aviso: Number(fd.aviso || 0), prioridad: fd.prioridad || 'media', repetir: fd.repetir || 'no', nota: (fd.nota || '').trim(), actualizado: ahora };
+  if (datos.hora && !datos.fecha) datos.fecha = hoyStr();
   const id = f.dataset.id;
   if (id) Object.assign(db.tareas.find(t => t.id === id), datos);
   else db.tareas.push({ id: uid(), ...datos, hecha: false, creado: ahora });
   guardar();
-  toast('Pendiente guardado');
+  toast(datos.hora && datos.aviso ? `Pendiente guardado · te aviso ${AVISOS.find(a => a[0] === String(datos.aviso))[1]}` : 'Pendiente guardado');
   cerrarSheet();
+  setTimeout(revisarAvisos, 700);   // después de que se cierre el formulario
   render();
 }
 
@@ -1496,6 +1509,8 @@ function interpretar(texto, forzar) {
     if (RE_INGRESO.test(n0) && !medio.tarjetaId) tipo = 'ingreso';
     else if (medio.tarjetaId) tipo = 'gasto';
     else if (RE_TAREA.test(n0)) tipo = 'tarea';
+    // "a las 15:30" es una hora, no un monto (salvo que diga soles/dólares)
+    else if (/\b(?:a las|a la|para las|hasta las) \d{1,2}\b|\bmediodia\b/.test(n0) && !/\b(soles?|dolares?|lucas?)\b|s\/|\$/.test(n0)) tipo = 'tarea';
     else if (pago && RE_CARGO.test(n0) && !/\b(pague|he pagado|ya pague|cancele|abone)\b/.test(n0)) tipo = 'cargo';
     else if (pago && (RE_PAGO_VERBO.test(n0) || extraerMonto(crearTexto(texto)))) tipo = 'pagar';
     else if (extraerMonto(crearTexto(texto))) tipo = 'gasto';
@@ -1537,8 +1552,9 @@ function interpretar(texto, forzar) {
   let fecha = '';
   const diaFijo = t.quitar(new RegExp(`\\b(?:todos los|cada) (${DIAS_N.join('|')})s?\\b`));
   if (diaFijo) { repetir = 'semanal'; fecha = proximoDia(diaFijo[1], false); }
+  const hora = extraerHora(t);
   if (!fecha) fecha = extraerFecha(t, false);
-  if (repetir !== 'no' && !fecha) fecha = hoyStr();
+  if ((repetir !== 'no' || hora) && !fecha) fecha = hoyStr();
   let prioridad = 'media';
   if (t.quitar(/\b(?:es |muy )*(?:urgente(?:mente)?|importante|prioridad alta|lo antes posible|cuanto antes|sin falta)\b/)) prioridad = 'alta';
   else if (t.quitar(/\b(?:sin apuro|cuando pueda|cuando se pueda|no es urgente|prioridad baja)\b/)) prioridad = 'baja';
@@ -1548,7 +1564,22 @@ function interpretar(texto, forzar) {
     t.quitar(/^\s*(?:oye|por favor|porfa|ok|bueno|claude|secretaria|asistente)?[\s,]*(?:recuerdame|recordarme|recuerda(?:me)?|acuerdame|no (?:me )?olvides(?: de)?|no olvidar|no me olvide(?: de)?|anota(?:r)?(?: que)?|apunta(?:r)?(?: que)?|agrega(?:r)?(?: una tarea| un pendiente)?|agendar|agenda|nueva tarea|nuevo pendiente|pendiente|tarea|tengo que|tenemos que|hay que|debo|debemos|que|de|para)\b[\s,:]*/);
   } while (t.n !== prev);
   const area = buscarClave(n0, CLAVES_AREA) || 'Personal';
-  return { tipo: 'tarea', datos: { titulo: limpiarFrase(t.o).slice(0, 120), fecha, prioridad, repetir, area } };
+  return { tipo: 'tarea', datos: { titulo: limpiarFrase(t.o).slice(0, 120), fecha, hora, aviso: hora ? 60 : 0, prioridad, repetir, area } };
+}
+
+// "a las 5 de la tarde", "a las 15:30", "a las 9 y media", "al mediodía"
+function extraerHora(t) {
+  if (t.quitar(/\b(?:para |a )?(?:el |al )?mediodia\b/)) return '12:00';
+  const m = t.quitar(/\b(?:a las|a la|para las|hasta las) (\d{1,2})(?:[:.](\d{2})| y (media|cuarto))?(?:\s*(?:horas|hrs|h))?\s*(am|a ?m|pm|p ?m|de la manana|en la manana|de la tarde|en la tarde|de la noche|en la noche|de la madrugada)?/);
+  if (!m) return '';
+  let h = Number(m[1]);
+  const min = m[2] ? Number(m[2]) : m[3] === 'media' ? 30 : m[3] === 'cuarto' ? 15 : 0;
+  const q = (m[4] || '').replace(/\s/g, '');
+  if (/pm|tarde|noche/.test(q) && h < 12) h += 12;
+  else if (/am|manana|madrugada/.test(q) && h === 12) h = 0;
+  else if (!q && h >= 1 && h <= 7) h += 12;        // "a las 5" casi siempre es de la tarde
+  if (h > 23 || min > 59) return '';
+  return pad(h) + ':' + pad(min);
 }
 
 function ecoVoz(texto, tipo) {
@@ -1643,6 +1674,153 @@ function escuchar() {
     else if (est.textContent === 'Te escucho…') est.textContent = 'No te escuché. Toca el micrófono para intentar de nuevo.';
   };
   try { r.start(); } catch (e) { mic.classList.remove('escuchando'); est.textContent = 'Toca el micrófono para hablar.'; reconocedor = null; }
+}
+
+/* ---------- avisos y alarmas ----------
+   Mientras la app está abierta (o recién minimizada) revisa cada 20 s los pendientes con fecha, hora y aviso.
+   Al llegar la hora: notificación del sistema con vibración y, si la app está a la vista, alarma sonora + voz.
+   Lo ya avisado se guarda solo en este dispositivo. */
+const AVISOS_KEY = 'asistentehogar.avisados';
+const prefAvisos = () => { try { return JSON.parse(localStorage.getItem('asistentehogar.prefAvisos')) || { sonido: true, voz: true }; } catch (e) { return { sonido: true, voz: true }; } };
+function guardarPrefAvisos(p) { try { localStorage.setItem('asistentehogar.prefAvisos', JSON.stringify(p)); } catch (e) { /* nada */ } }
+function leerAvisados() { try { return JSON.parse(localStorage.getItem(AVISOS_KEY)) || {}; } catch (e) { return {}; } }
+function guardarAvisados(a) { try { localStorage.setItem(AVISOS_KEY, JSON.stringify(a)); } catch (e) { /* nada */ } }
+const claveAviso = t => `${t.id}|${t.fecha}|${t.hora}|${t.aviso}`;
+const momentoDe = t => new Date(`${t.fecha}T${t.hora}:00`);
+
+function revisarAvisos() {
+  const ahora = Date.now();
+  const avisados = leerAvisados();
+  let cambio = false;
+  for (const t of db.tareas) {
+    if (t.hecha || !t.fecha || !t.hora || !(Number(t.aviso) > 0)) continue;
+    const vence = momentoDe(t).getTime();
+    const cuando = vence - Number(t.aviso) * 60000;
+    const k = claveAviso(t);
+    const reg = avisados[k];
+    const pospuesto = reg && reg.hasta && ahora >= reg.hasta;
+    if ((ahora >= cuando && ahora < vence + 3 * 3600000 && !reg) || pospuesto) {
+      avisados[k] = { en: ahora };
+      cambio = true;
+      dispararAlarma(t);
+    }
+  }
+  // limpiar avisos viejos
+  for (const [k, v] of Object.entries(avisados)) if (ahora - (v.en || 0) > 30 * 86400000) { delete avisados[k]; cambio = true; }
+  if (cambio) guardarAvisados(avisados);
+}
+
+function textoAviso(t) {
+  const min = Math.round((momentoDe(t).getTime() - Date.now()) / 60000);
+  const cuando = min <= 0 ? 'ya venció' : min < 60 ? `vence en ${min} minutos` : min < 1440 ? `vence en ${Math.round(min / 60)} ${Math.round(min / 60) === 1 ? 'hora' : 'horas'}` : `vence ${fechaRelativa(t.fecha).toLowerCase()}`;
+  return { titulo: (t.prioridad === 'alta' ? '⚠️ Importante: ' : '⏰ ') + t.titulo, cuerpo: `${capital(cuando)} · ${fechaRelativa(t.fecha)} a las ${t.hora}`, cuando };
+}
+
+async function notificar(titulo, cuerpo, tag) {
+  if (!('Notification' in window) || Notification.permission !== 'granted') return false;
+  const opciones = { body: cuerpo, tag, renotify: true, requireInteraction: true, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png',
+    vibrate: [600, 250, 600, 250, 900, 250, 600], data: { url: './?accion=alarma&id=' + encodeURIComponent(tag) } };
+  try {
+    const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration();
+    if (reg) { await reg.showNotification(titulo, opciones); return true; }
+    new Notification(titulo, opciones);
+    return true;
+  } catch (e) { return false; }
+}
+
+let audioAlarma = null;
+function sonarAlarma(segundos = 25) {
+  detenerAlarma();
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const fin = ctx.currentTime + segundos;
+    for (let t0 = ctx.currentTime + 0.05; t0 < fin; t0 += 1.2) {
+      [0, 0.25, 0.5].forEach((d, i) => {
+        const o = ctx.createOscillator(), g = ctx.createGain();
+        o.type = 'square'; o.frequency.value = i === 2 ? 1046 : 880;
+        g.gain.setValueAtTime(0.0001, t0 + d);
+        g.gain.exponentialRampToValueAtTime(0.25, t0 + d + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + d + 0.2);
+        o.connect(g).connect(ctx.destination);
+        o.start(t0 + d); o.stop(t0 + d + 0.22);
+      });
+    }
+    audioAlarma = ctx;
+    setTimeout(() => { if (audioAlarma === ctx) detenerAlarma(); }, segundos * 1000 + 300);
+  } catch (e) { /* sin audio */ }
+  if (navigator.vibrate) navigator.vibrate([600, 250, 600, 250, 900]);
+}
+function detenerAlarma() {
+  if (audioAlarma) { try { audioAlarma.close(); } catch (e) { /* nada */ } audioAlarma = null; }
+  if (window.speechSynthesis) speechSynthesis.cancel();
+  if (navigator.vibrate) navigator.vibrate(0);
+}
+function decir(texto) {
+  if (!window.speechSynthesis) return;
+  const u = new SpeechSynthesisUtterance(texto);
+  u.lang = 'es-PE';
+  const voz = speechSynthesis.getVoices().find(v => /^es/i.test(v.lang));
+  if (voz) u.voice = voz;
+  u.rate = 0.95;
+  speechSynthesis.speak(u);
+}
+
+function dispararAlarma(t) {
+  const a = textoAviso(t);
+  const pref = prefAvisos();
+  notificar(a.titulo, a.cuerpo, t.id);
+  if (!document.hidden) mostrarAlarma(t);
+  else estado.alarmaPendiente = t.id;   // al volver a la app se muestra
+  if (!document.hidden && pref.sonido) sonarAlarma();
+  if (!document.hidden && pref.voz) setTimeout(() => decir(`Recordatorio. ${t.prioridad === 'alta' ? 'Pendiente importante. ' : ''}${t.titulo}. ${capital(a.cuando)}, a las ${t.hora}.`), pref.sonido ? 2600 : 0);
+}
+function mostrarAlarma(t) {
+  const a = textoAviso(t);
+  abrirSheet(`<div class="alarma">
+    <div class="alarma-icono">⏰</div>
+    <h2>${esc(t.titulo)}</h2>
+    <p>${esc(a.cuerpo)}</p>
+    <div class="acciones columna">
+      <button class="btn primary" data-action="alarma-hecho" data-id="${t.id}">✓ Ya lo hice</button>
+      <button class="btn ghost" data-action="alarma-posponer" data-id="${t.id}" data-min="10">Recordarme en 10 minutos</button>
+      <button class="btn ghost" data-action="alarma-cerrar">Entendido</button>
+    </div>
+  </div>`);
+}
+function posponerAviso(t, min) {
+  const avisados = leerAvisados();
+  avisados[claveAviso(t)] = { en: Date.now(), hasta: Date.now() + min * 60000 };
+  guardarAvisados(avisados);
+}
+
+function enlaceCalendar(t) {
+  const ini = momentoDe(t);
+  const fin = new Date(ini.getTime() + 30 * 60000);
+  const f = d => `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}T${pad(d.getHours())}${pad(d.getMinutes())}00`;
+  const zona = Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Lima';
+  const q = new URLSearchParams({ action: 'TEMPLATE', text: t.titulo, dates: `${f(ini)}/${f(fin)}`, ctz: zona,
+    details: (t.nota ? t.nota + '\n\n' : '') + 'Creado desde Asistente Hogar' });
+  return 'https://calendar.google.com/calendar/render?' + q.toString();
+}
+
+function htmlAvisosAjustes() {
+  const soporta = 'Notification' in window;
+  const perm = soporta ? Notification.permission : 'denied';
+  const pref = prefAvisos();
+  return `<h3>Avisos y alarmas</h3>
+    <p class="muted small">Te aviso antes de que venza un pendiente que tenga fecha y hora, con notificación, vibración, alarma y voz.</p>
+    <p class="small">${!soporta ? '⚠ Este navegador no permite notificaciones.'
+      : perm === 'granted' ? '✓ Notificaciones activadas en este dispositivo.'
+        : perm === 'denied' ? '⚠ Las notificaciones están bloqueadas. Actívalas en los ajustes del sitio (candado junto a la dirección o Ajustes de Android → Apps → Chrome → Notificaciones).'
+          : 'Las notificaciones aún no están activadas.'}</p>
+    <label class="check-lbl"><input type="checkbox" data-pref="sonido" ${pref.sonido ? 'checked' : ''}> Sonar como alarma (con la app abierta)</label>
+    <label class="check-lbl"><input type="checkbox" data-pref="voz" ${pref.voz ? 'checked' : ''}> Decir el aviso en voz alta (con la app abierta)</label>
+    <div class="acciones">
+      ${soporta && perm !== 'granted' && perm !== 'denied' ? '<button class="btn primary" data-action="activar-avisos">Activar notificaciones</button>' : ''}
+      <button class="btn ghost" data-action="probar-alarma">Probar alarma</button>
+    </div>
+    <p class="muted small"><strong>Importante:</strong> el celular solo deja que la app avise mientras está abierta o recién minimizada.
+      Para un aviso <strong>seguro aunque la app esté cerrada</strong>, abre el pendiente y toca “📅 Agregar a Google Calendar”.</p>`;
 }
 
 /* ---------- descargas ---------- */
@@ -1923,6 +2101,7 @@ function abrirSheet(html) {
 }
 function cerrarSheet(desdeHistorial) {
   detenerVoz();
+  if (audioAlarma) detenerAlarma();
   if (sheet.hidden) return;
   sheet.hidden = true;
   $('#sheetBody').innerHTML = '';
@@ -1967,6 +2146,22 @@ document.addEventListener('click', e => {
     case 'nuevo-gasto': abrirSheet(formGasto()); break;
     case 'nuevo-tarea': abrirSheet(formTarea()); break;
     case 'nuevo-pago': abrirSheet(formPago()); break;
+    case 'activar-avisos':
+      if ('Notification' in window) Notification.requestPermission().then(r => { toast(r === 'granted' ? 'Notificaciones activadas ✓' : 'No se activaron las notificaciones'); render(); });
+      break;
+    case 'probar-alarma': {
+      const prueba = { id: 'prueba', titulo: 'Prueba de alarma', fecha: hoyStr(), hora: `${pad(new Date().getHours() + 1 > 23 ? 23 : new Date().getHours() + 1)}:${pad(new Date().getMinutes())}`, prioridad: 'alta' };
+      dispararAlarma(prueba);
+      break;
+    }
+    case 'alarma-hecho': detenerAlarma(); cerrarSheet(); { const t = db.tareas.find(x => x.id === id); if (t && !t.hecha) toggleTarea(id); } break;
+    case 'alarma-posponer': {
+      detenerAlarma(); cerrarSheet();
+      const t = db.tareas.find(x => x.id === id);
+      if (t) { posponerAviso(t, Number(el.dataset.min)); toast(`Te recuerdo en ${el.dataset.min} minutos`); }
+      break;
+    }
+    case 'alarma-cerrar': detenerAlarma(); cerrarSheet(); break;
     case 'nuevo-ingreso': abrirSheet(formIngreso()); break;
     case 'editar-ingreso': abrirSheet(formIngreso(db.ingresos.find(x => x.id === id))); break;
     case 'cobrar-ingreso': abrirSheet(formIngreso(db.ingresos.find(x => x.id === id), { estado: 'cobrado', fecha: hoyStr() })); break;
@@ -2133,6 +2328,7 @@ document.addEventListener('input', e => {
   if (e.target.closest('#sheetBody form')) actualizarEquiv();
 });
 document.addEventListener('change', e => {
+  if (e.target.dataset && e.target.dataset.pref) { const pr = prefAvisos(); pr[e.target.dataset.pref] = e.target.checked; guardarPrefAvisos(pr); }
   if (e.target.id === 'archivoImportar' && e.target.files[0]) { importar(e.target.files[0]); e.target.value = ''; }
   if (e.target.closest('#sheetBody form')) actualizarEquiv();
 });
@@ -2144,12 +2340,17 @@ document.addEventListener('keydown', e => {
 /* ---------- inicio ---------- */
 render();
 (() => {
-  const accion = new URLSearchParams(location.search).get('accion');
+  const params = new URLSearchParams(location.search);
+  const accion = params.get('accion');
   if (!accion) return;
   history.replaceState(null, '', location.pathname);
   if (accion === 'voz') escuchar();
   else if (accion === 'gasto') abrirSheet(formGasto());
   else if (accion === 'tarea') abrirSheet(formTarea());
+  else if (accion === 'alarma') {
+    const t = db.tareas.find(x => x.id === params.get('id'));
+    if (t && !t.hecha) mostrarAlarma(t);
+  }
 })();
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 if (window.FIREBASE_CONFIG) {
@@ -2163,4 +2364,16 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 // Al volver a la app otro día, refrescar fechas
-document.addEventListener('visibilitychange', () => { if (!document.hidden && sheet.hidden) render(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  if (sheet.hidden) render();
+  revisarAvisos();
+  if (estado.alarmaPendiente) {
+    const t = db.tareas.find(x => x.id === estado.alarmaPendiente);
+    estado.alarmaPendiente = null;
+    if (t && !t.hecha) mostrarAlarma(t);
+  }
+});
+setInterval(revisarAvisos, 20000);
+setTimeout(revisarAvisos, 1500);
+if (window.speechSynthesis) speechSynthesis.getVoices();
