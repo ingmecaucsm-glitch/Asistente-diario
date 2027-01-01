@@ -27,5 +27,25 @@ service cloud.firestore {
         allow read, write: if esMiembro(hogarId);
       }
     }
+
+    // ---- Mi Despensa: app aparte, con su propia lista de correos ----
+    // Tener acceso a una despensa NO da acceso a los gastos del hogar.
+    function esDeDespensa(despensaId) {
+      return autenticado() &&
+        correo() in get(/databases/$(database)/documents/despensas/$(despensaId)).data.emails;
+    }
+    match /despensas/{despensaId} {
+      allow read: if autenticado() && correo() in resource.data.emails;
+      allow create: if autenticado() && despensaId == request.auth.uid
+        && request.resource.data.dueno == request.auth.uid
+        && correo() in request.resource.data.emails;
+      allow update: if autenticado() && resource.data.dueno == request.auth.uid
+        && request.resource.data.dueno == resource.data.dueno;
+      allow delete: if false;
+
+      match /{coleccion}/{docId} {
+        allow read, write: if esDeDespensa(despensaId);
+      }
+    }
   }
 }
