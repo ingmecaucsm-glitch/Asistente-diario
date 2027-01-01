@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Mi Despensa</title>
+  <meta name="description" content="Inventario de alimentos por casa y por caja, con avisos de vencimiento.">
+  <meta name="theme-color" content="#1d4e89">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <button class="icon-btn" id="volver" data-action="volver" aria-label="Volver" hidden>
+        <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>
+      </button>
+      <h1 id="titulo">Mi Despensa</h1>
+      <button class="icon-btn" id="btnAjustes" data-action="tab" data-tab="ajustes" aria-label="Ajustes">
+        <svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>
+        <span class="punto" id="syncPunto"></span>
+      </button>
+    </header>
+    <div id="casas" class="casas"></div>
+    <main id="vista"></main>
+    <button class="fab" id="fab" data-action="nuevo-lote" aria-label="Guardar un producto">
+      <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>Producto</span>
+    </button>
+    <nav class="tabs" id="tabs">
+      <button data-action="tab" data-tab="avisos"><svg viewBox="0 0 24 24"><path d="M18 9a6 6 0 0 0-12 0c0 6-2 7-2 7h16s-2-1-2-7M10 20a2 2 0 0 0 4 0"/></svg><span>Avisos</span></button>
+      <button data-action="tab" data-tab="cajas"><svg viewBox="0 0 24 24"><path d="M3 4h18v5H3zM5 9v11h14V9M10 13h4"/></svg><span>Cajas</span></button>
+      <button data-action="tab" data-tab="productos"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span>Productos</span></button>
+    </nav>
+  </div>
+  <div id="sheet" class="sheet-fondo" hidden>
+    <div class="sheet" role="dialog" aria-modal="true">
+      <button class="sheet-cerrar icon-btn" data-action="cerrar" aria-label="Cerrar"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      <div id="sheetBody"></div>
+    </div>
+  </div>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script src="firebase-config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
